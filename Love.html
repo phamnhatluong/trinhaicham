@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0" />
+  <title>Love</title>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.152.2/build/three.min.js"></script>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    html,body { margin:0; height:100%; background:#000; color:#fff; overflow:hidden; }
+    #threejs-canvas { width:100vw; height:100vh; }
+    #toggle-music{
+      position:fixed; top:16px; right:16px; z-index:9999;
+      background:transparent; color:#fff; border:2px solid #fff; border-radius:999px;
+      padding:6px; cursor:pointer;
+    }
+    #toggle-music.playing #icon-note,
+    #toggle-music.playing #icon-note-slash { animation:spin 3s linear infinite; }
+    @keyframes spin { from{transform:rotate(0)} to{transform:rotate(360deg)} }
+  </style>
+</head>
+<body>
+
+<script>
+  // Bạn có thể chỉnh lời chữ ở đây
+  const texts = ["Trình là gì?", "Trình ai chấm", "ối zồi ôi", "ối zồi ôi", "ối zồi ôi"];
+  // Tên file nhạc trong thư mục /music (có thể để trống nếu không dùng)
+  const audioin = "trinh";
+</script>
+
+<div id="threejs-canvas"></div>
+
+<audio id="bg-audio" autoplay preload="auto" loop></audio>
+<script>
+  const audioEl = document.getElementById('bg-audio');
+  if (audioin) audioEl.src = 'music/' + audioin + '.mp3';
+</script>
+
+<button id="toggle-music" aria-label="Bật/Tắt nhạc">
+  <svg id="icon-note" xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="currentColor"
+       viewBox="0 0 24 24"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z"/></svg>
+  <svg id="icon-note-slash" xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="currentColor"
+       viewBox="0 0 24 24" style="display:none">
+    <path d="M10 3v10.55A4 4 0 1 0 12 15.55V5h4V3h-6z"/>
+    <line x1="3" y1="3" x2="21" y2="21" stroke="currentColor" stroke-width="2"/>
+  </svg>
+</button>
+<script>
+  // Nút nhạc
+  const btn = document.getElementById("toggle-music");
+  const iconOn = document.getElementById("icon-note");
+  const iconOff = document.getElementById("icon-note-slash");
+  let playing = false;
+  function syncIcon(){ iconOn.style.display = playing ? "block":"none"; iconOff.style.display = playing ? "none":"block"; btn.classList.toggle("playing", playing); }
+  btn.addEventListener("click", async ()=> {
+    if (!audioEl.src) return;
+    if (!playing) { try { await audioEl.play(); playing = true; } catch(e){ playing = false; } }
+    else { audioEl.pause(); playing = false; }
+    syncIcon();
+  });
+  document.addEventListener("DOMContentLoaded", ()=>{ playing = false; syncIcon(); });
+</script>
+
+<script>
+  // ===== Three.js setup =====
+  const container = document.getElementById("threejs-canvas");
+  const renderer = new THREE.WebGLRenderer({ alpha:true, antialias:true, powerPreference:"high-performance" });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2)); // HiDPI sắc nét nhưng không quá nặng
+  renderer.setSize(container.clientWidth, container.clientHeight);
+  // Chuẩn màu hiện đại (giúp màu ảnh đúng hơn)
+  if (renderer.outputColorSpace !== undefined) renderer.outputColorSpace = THREE.SRGBColorSpace;
+  container.appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(
+    75,
+    container.clientWidth / container.clientHeight,
+    0.1,
+    1000
+  );
+  camera.position.z = 20;
+  camera.rotation.y = 0.5;
+
+  // ===== Helpers: tạo texture chữ & tim, tối ưu hiển thị sắc nét =====
+  function tuneCanvasTexture(tex){
+    tex.generateMipmaps = false;
+    tex.minFilter = THREE.LinearFilter;   // thu nhỏ mượt
+    tex.magFilter = THREE.NearestFilter;  // phóng to sắc
+    tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    if (tex.colorSpace !== undefined) tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  function createTextTexture(text){
+    const padding = 100;
+    let fontSize = 96;
+    const tmp = document.createElement("canvas");
+    const tctx = tmp.getContext("2d");
+    tctx.font = `bold ${fontSize}px Arial`;
+    let tw = tctx.measureText(text).width;
+    const MAX_W = 1200;
+    if (tw + padding*2 > MAX_W){
+      const avail = MAX_W - padding*2;
+      fontSize = Math.floor(fontSize * (avail / tw));
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.ceil(Math.min(MAX_W, (fontSize*text.length) + padding*2));
+    canvas.height = 384;
+    const ctx = canvas.getContext("2d");
+    ctx.font = `bold ${fontSize}px Arial`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#ff69b4";
+    ctx.shadowBlur = 50; ctx.shadowColor = "rgba(255,255,255,0.8)";
+    ctx.fillText(text, canvas.width/2, canvas.height/2);
+    ctx.lineWidth = 2; ctx.strokeStyle = "#fff";
+    ctx.strokeText(text, canvas.width/2, canvas.height/2);
+    return { texture: tuneCanvasTexture(new THREE.CanvasTexture(canvas)), aspect: canvas.width / canvas.height };
+  }
+
+  function createHeartTexture(){
+    const c = document.createElement("canvas");
+    c.width = c.height = 256;
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = "red";
+    ctx.shadowColor = "rgba(255,255,255,0.8)";
+    ctx.shadowBlur = 30;
+    ctx.beginPath();
+    ctx.moveTo(128, 200);
+    ctx.bezierCurveTo(20, 120, 60, 20, 128, 80);
+    ctx.bezierCurveTo(196, 20, 236, 120, 128, 200);
+    ctx.closePath();
+    ctx.fill();
+    return tuneCanvasTexture(new THREE.CanvasTexture(c));
+  }
+
+  // ===== Stars =====
+  function createStars(){
+    const geo = new THREE.SphereGeometry(0.07, 6, 6);
+    const mat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    for (let i=0;i<800;i++){
+      const star = new THREE.Mesh(geo, mat);
+      star.position.set((Math.random()-0.5)*120, Math.random()*80 - 20, (Math.random()-0.5)*120 - 20);
+      scene.add(star);
+    }
+  }
+
+  // ===== Text falling =====
+  let textMeshes = [];
+  function createFallingTexts(){
+    textMeshes.forEach(m => scene.remove(m)); textMeshes = [];
+    for (let i=0;i<200;i++){
+      const word = texts[Math.floor(Math.random()*texts.length)];
+      const { texture, aspect } = createTextTexture(word);
+      const h = 3, w = h * aspect;
+      const mesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(w, h),
+        new THREE.MeshBasicMaterial({ map: texture, transparent:true, depthWrite:false })
+      );
+      mesh.position.set((Math.random()-0.5)*100, Math.random()*30 - 12, (Math.random()-0.5)*40);
+      // mesh.rotation.z = Math.random()*Math.PI*2;
+      scene.add(mesh);
+      textMeshes.push(mesh);
+    }
+  }
+
+  // ===== Hearts falling =====
+  let heartMeshes = [];
+  function createFallingHearts(tex){
+    heartMeshes.forEach(m => scene.remove(m)); heartMeshes = [];
+    for (let i=0;i<15;i++){
+      const s = 1 + Math.random()*1.5;
+      const mesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(1,1),
+        new THREE.MeshBasicMaterial({ map: tex, transparent:true, depthWrite:false })
+      );
+      mesh.scale.set(s, s, 1);
+      mesh.position.set((Math.random()-0.5)*30, Math.random()*30 - 12, (Math.random()-0.5)*20);
+      scene.add(mesh);
+      heartMeshes.push(mesh);
+    }
+  }
+
+  // ===== Images falling (ảnh rơi) – ảnh NÉT =====
+  let imageMeshes = [];
+  function createFallingImages(url, count = 10, size = 4){
+    const loader = new THREE.TextureLoader();
+    loader.load(
+      url,
+      (texture)=>{
+        // Làm ảnh sắc nét
+        texture.generateMipmaps = false;
+        texture.minFilter = THREE.LinearFilter;   // khi thu nhỏ
+        texture.magFilter = THREE.NearestFilter;  // khi phóng to
+        texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+        if (texture.colorSpace !== undefined) texture.colorSpace = THREE.SRGBColorSpace;
+        texture.needsUpdate = true;
+
+        for (let i=0;i<count;i++){
+          const mesh = new THREE.Mesh(
+            new THREE.PlaneGeometry(size, size),
+            new THREE.MeshBasicMaterial({ map: texture, transparent:true, depthWrite:false })
+          );
+          mesh.position.set((Math.random()-0.5)*40, Math.random()*30, (Math.random()-0.5)*40);
+          // mesh.rotation.z = Math.random()*Math.PI*2;
+          scene.add(mesh);
+          imageMeshes.push(mesh);
+        }
+      },
+      undefined,
+      (err)=>{ console.warn("Không tải được ảnh:", url, err); }
+    );
+  }
+
+  // ===== Drag xoay, wheel zoom =====
+  let dragging = false, lastX = 0, targetRotY = 0.5;
+  renderer.domElement.addEventListener("mousedown", e => { dragging=true; lastX=e.clientX; });
+  window.addEventListener("mouseup", ()=> dragging=false);
+  window.addEventListener("mousemove", e=>{
+    if (!dragging) return;
+    const dx = e.clientX - lastX; lastX = e.clientX;
+    targetRotY += dx * 0.0015;
+  });
+  window.addEventListener("wheel", e=>{
+    camera.position.z += e.deltaY * 0.01;      // lăn lên gần, lăn xuống xa
+    camera.position.z = Math.min(Math.max(camera.position.z, 5), 100);
+  }, { passive:true });
+
+  // ===== Animate =====
+  function animate(){
+    requestAnimationFrame(animate);
+    camera.rotation.y += (targetRotY - camera.rotation.y) * 0.08;
+
+    // chữ rơi
+    for (const m of textMeshes){
+      m.position.y -= 0.03;
+      if (m.position.y < -12){
+        m.position.y = Math.random()*20 + 10;
+        m.position.x = (Math.random()-0.5)*30;
+        m.position.z = (Math.random()-0.5)*40;
+      }
+    }
+
+    // tim rơi
+    for (const m of heartMeshes){
+      m.position.y -= 0.04;
+      if (m.position.y < -12){
+        m.position.y = Math.random()*20 + 10;
+        m.position.x = (Math.random()-0.5)*30;
+        m.position.z = (Math.random()-0.5)*20;
+      }
+    }
+
+    // ảnh rơi (hai ảnh hehe.png & huhu.png)
+    for (const m of imageMeshes){
+      m.position.y -= 0.05;
+      // m.rotation.z += 0.01; // xoay nhẹ cho sinh động
+      if (m.position.y < -15){
+        m.position.y = Math.random()*20 + 10;
+        m.position.x = (Math.random()-0.5)*30;
+        m.position.z = (Math.random()-0.5)*40;
+      }
+    }
+
+    renderer.render(scene, camera);
+  }
+
+  // ===== Start =====
+  createStars();
+  createFallingTexts();
+  createFallingHearts(createHeartTexture());
+  // Thêm HAI ảnh rơi: đặt file hehe.png & huhu.png cạnh Love.html
+  createFallingImages("494691719_735202865495983_5010950777433461557_n.jpg", 10, 4);
+  createFallingImages("trinh.jpg", 10, 4);
+  animate();
+
+  // Resize
+  window.addEventListener("resize", ()=>{
+    const w = container.clientWidth, h = container.clientHeight;
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    renderer.setSize(w, h);
+  });
+</script>
+</body>
+</html>
